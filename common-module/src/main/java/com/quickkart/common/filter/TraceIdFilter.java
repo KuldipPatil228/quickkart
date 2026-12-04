@@ -1,11 +1,15 @@
 package com.quickkart.common.filter;
 
+import com.quickkart.common.config.CommonTraceProperties;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.slf4j.MDC;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -21,29 +25,36 @@ import java.util.UUID;
 @Slf4j
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE)
+@RequiredArgsConstructor
+@EnableConfigurationProperties(CommonTraceProperties.class)
+@ConditionalOnProperty(prefix = "quickkart.trace", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class TraceIdFilter extends OncePerRequestFilter {
 
-    public static final String TRACE_ID_HEADER = "X-Trace-Id";
     public static final String MDC_TRACE_ID_KEY = "traceId";
+
+    private final CommonTraceProperties properties;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request,
                                     HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
-        String incomingTraceId = request.getHeader(TRACE_ID_HEADER);
+        String headerName = StringUtils.hasText(properties.getHeaderName())
+                ? properties.getHeaderName()
+                : "X-Trace-Id";
+        String incomingTraceId = request.getHeader(headerName);
         String traceId = StringUtils.hasText(incomingTraceId)
                 ? incomingTraceId.trim()
-                : UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+                : generateTraceId();
 
         MDC.put(MDC_TRACE_ID_KEY, traceId);
-        response.setHeader(TRACE_ID_HEADER, traceId);
+        response.setHeader(headerName, traceId);
 
         long startNanos = System.nanoTime();
         String method = request.getMethod();
         String uri = request.getRequestURI();
-        boolean noisyAsset = isStaticOrDocsPath(uri);
+        boolean quietAsset = isQuietPath(uri);
 
-        if (noisyAsset) {
+        if (quietAsset) {
             log.debug("--> {} {}", method, uri);
         } else {
             log.info("--> {} {}", method, uri);
@@ -54,7 +65,7 @@ public class TraceIdFilter extends OncePerRequestFilter {
         } finally {
             long durationMs = (System.nanoTime() - startNanos) / 1_000_000;
             int status = response.getStatus();
-            if (noisyAsset) {
+            if (quietAsset) {
                 log.debug("<-- {} {} status={} durationMs={}", method, uri, status, durationMs);
             } else {
                 log.info("<-- {} {} status={} durationMs={}", method, uri, status, durationMs);
@@ -63,9 +74,13 @@ public class TraceIdFilter extends OncePerRequestFilter {
         }
     }
 
-    private boolean isStaticOrDocsPath(String uri) {
-        return uri.startsWith("/swagger-ui")
-                || uri.startsWith("/v3/api-docs")
-                || uri.startsWith("/webjars");
+    private String generateTraceId() {
+        String raw = UUID.randomUUID().toString().replace("-", "");
+        int len = Math.max(8, Math.min(properties.getIdLength(), raw.length()));
+        return raw.substring(0, len);
+    }
+
+    private boolean isQuietPath(String uri) {
+        return properties.getQuietLogPrefixes().stream().anyMatch(uri::startsWith);
     }
 }

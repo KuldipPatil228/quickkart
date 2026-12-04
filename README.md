@@ -1,188 +1,285 @@
-# QuickKart Developer Guide
+# QuickKart
 
-Multi-module Spring Boot (`3.3.0`, Java `17`) microservices project with a live-reloading Docker development setup.
+Multi-module **Spring Boot 3.3** (`Java 17`) e-commerce backend with **PostgreSQL**, **Redis JSON caching**, **trace-ID logging**, and **live-reload Docker development**.
 
----
-
-## 1. Project Structure
-
-| Module / File | Role | Status |
-| :--- | :--- | :--- |
-| [pom.xml](pom.xml) | Parent Maven POM (`quickkart-parent`, Spring Boot `3.3.0`, Java `17`) | Active |
-| [common-module](common-module/pom.xml) | Shared exceptions, `GlobalExceptionHandler`, `ErrorResponse`, status/message constants | Active |
-| [product-service](product-service/pom.xml) | Product REST API (`port 8001`), Swagger UI, in-memory store, `spring-boot-devtools` | Active |
-| [user-service](user-service/pom.xml) | User service skeleton configured for PostgreSQL (`localhost:5433`), `spring-boot-devtools` | Skeleton |
-| [docker-compose.yml](docker-compose.yml) | Dev Docker Compose config with live code and Maven cache volumes | Active |
-| [product-service/Dockerfile.dev](product-service/Dockerfile.dev) | Dev image (`maven:3.9-eclipse-temurin-17`) that runs code from mounted volumes | Active (Dev) |
-| [product-service/dev-entrypoint.sh](product-service/dev-entrypoint.sh) | Startup installer, source watcher, incremental compiler, and `spring-boot:run` launcher | Active (Dev) |
-| [product-service/Dockerfile](product-service/Dockerfile) | Production runtime image (`eclipse-temurin:17-jre-alpine`) using packaged `app.jar` | Production only |
+* **Product API:** `http://localhost:8001/api/products`
+* **Swagger UI:** `http://localhost:8001/swagger-ui.html`
+* **OpenAPI Spec:** `http://localhost:8001/v3/api-docs`
 
 ---
 
-## 2. How Live Development Works (Flow)
+## Quick Start (3 Steps)
 
-Instead of baking code into a JAR image on every edit, your local folder is mounted into the container (`Volumes`) and compiled incrementally inside Docker.
-
-```mermaid
-flowchart LR
-    A["Edit & Save Code on Laptop (Ctrl+S)"] --> B["Bind Mount (.:/app) updates inside Docker"]
-    B --> C["dev-entrypoint.sh polling loop detects change"]
-    C --> D{"Which module changed?"}
-    D -->|"product-service/src"| E["mvn -o -pl product-service compile"]
-    D -->|"common-module/src"| F["mvn -o -pl product-service -am compile"]
-    E --> G["target/classes updated"]
-    F --> G
-    G --> H["spring-boot-devtools restarts app in same container (:8001)"]
-```
-
-### Why this works on Windows
-
-* **Polling watcher instead of `inotify`:** [dev-entrypoint.sh](product-service/dev-entrypoint.sh) checks source timestamps every second because Linux `inotify` inside Docker Desktop (WSL2) can miss Windows host file saves.
-
-* **Persistent Maven cache:** `maven-repo:/root/.m2` in [docker-compose.yml](docker-compose.yml) keeps downloaded dependencies across container restarts.
-
-* **Multi-module classpath:** `product-service` and `user-service` configure `<additionalClasspathElements>` for `../common-module/target/classes`, and Compose sets `SPRING_DEVTOOLS_RESTART_ADDITIONAL_PATHS=/app/common-module/target/classes`.
-
----
-
-## 3. Prerequisites
-
-* **Docker Desktop** (with Docker Compose v2)
-
-* **Java 17** (required only if running Maven commands directly on your laptop)
-
-* **IDE Setup (VS Code / Antigravity):**
-  * If using **Java and Kotlin by IntelliJ IDEA** (`JetBrains.intellij-server`), activate it via Status Bar or `Ctrl+Shift+P` -> `Java and Kotlin by IntelliJ IDEA: Manage License` (30-day Anonymous Trial or JetBrains Account).
-  * Disable other Java language extensions (such as Microsoft's Extension Pack for Java) to avoid conflicts.
-
----
-
-## 4. Running in Docker (Recommended Dev Workflow)
-
-Always run Docker and Maven commands from the **root folder** (`D:\Project\quickkart`).
-
-### First-time setup (or after editing `Dockerfile.dev` / `dev-entrypoint.sh`)
+Create your local `.env` file in `D:\Project\quickkart\.env` (gitignored), then start Docker:
 
 ```powershell
 cd D:\Project\quickkart
 docker compose up --build
 ```
 
-* `--build` replaces any old cached image with [Dockerfile.dev](product-service/Dockerfile.dev). It does **not** bake your Java code into the image.
-
-* The first boot downloads Maven dependencies into the `maven-repo` Docker volume.
-
-### Daily development commands
-
-| Task | Command |
-| :--- | :--- |
-| **Start in foreground (see live logs)** | `docker compose up` |
-| **Start in background** | `docker compose up -d` |
-| **Follow logs in background mode** | `docker compose logs -f product-service` |
-| **Edit Java or YAML code** | Just save (`Ctrl+S`). Container auto-compiles and hot-reloads. |
-| **After adding a dependency in `pom.xml`** | `docker compose restart` |
-| **Stop containers (keep Maven cache)** | `docker compose down` |
-
-> **Important:** Do not run `docker compose down -v` unless you want to delete the cached `maven-repo` volume and re-download Maven dependencies.
+* **Daily start (after first build):** `docker compose up`
+* **Stop containers (keep DB, Redis, and Maven cache):** `docker compose down`
+* **Edit code:** Save (`Ctrl+S`) in your editor. Docker auto-compiles and hot-reloads in seconds.
 
 ---
 
-## 5. Running Locally Without Docker (Alternative)
+## Table of Contents
 
-If you want to run Spring Boot directly on your laptop with `mvnw.cmd`:
-
-1. Go to the root folder (PowerShell requires `.\` before `mvnw.cmd`):
-
-```powershell
-cd D:\Project\quickkart
-```
-
-2. Install parent and `common-module` into your local `.m2` repo:
-
-```powershell
-.\mvnw.cmd -pl common-module -am install -DskipTests
-```
-
-3. Run `product-service`:
-
-```powershell
-.\mvnw.cmd -pl product-service spring-boot:run
-```
-
-4. To compile both services locally without running them:
-
-```powershell
-.\mvnw.cmd -pl product-service,user-service -am test-compile
-```
+1. [What Is Implemented](#1-what-is-implemented)
+2. [High-Level Architecture (HLD)](#2-high-level-architecture-hld)
+3. [Low-Level Architecture (LLD)](#3-low-level-architecture-lld)
+4. [ER Diagram & Database Model](#4-er-diagram--database-model)
+5. [API Reference](#5-api-reference)
+6. [How Live Reload Works](#6-how-live-reload-works)
+7. [Developer Commands Cheat Sheet](#7-developer-commands-cheat-sheet)
+8. [Project Layout](#8-project-layout)
+9. [Troubleshooting & Notes](#9-troubleshooting--notes)
 
 ---
 
-## 6. Service Details & API Endpoints
+## 1. What Is Implemented
 
-### `product-service` (Port `8001`)
-
-* **Base URL:** `http://localhost:8001`
-
-* **Swagger UI:** `http://localhost:8001/swagger-ui.html`
-
-* **OpenAPI JSON:** `http://localhost:8001/v3/api-docs`
-
-* **Storage:** Currently in-memory (`ArrayList` + `AtomicLong` in `ProductService`). Database and Redis dependencies are commented out in [product-service/pom.xml](product-service/pom.xml) and [product-service/src/main/resources/application.yaml](product-service/src/main/resources/application.yaml).
-
-| Method | Endpoint | Description | Notes |
-| :--- | :--- | :--- | :--- |
-| `POST` | `/api/products` | Create a product (`201 Created`) | Validates `name` (`@NotBlank`), `price` (`@Positive`), `stock` (`@Min(0)`) |
-| `GET` | `/api/products` | List all products | Returns JSON list |
-| `GET` | `/api/products/{id}` | Get one product by ID | Throws `ApiException` (`404`) via `GlobalExceptionHandler` if missing |
-| `PUT` | `/api/products/{id}` | Update a product by ID | Validates request body |
-| `DELETE` | `/api/products/{id}` | Delete a product (`204 No Content`) | Removes matching ID from memory |
-
-### `user-service`
-
-* **Config:** Expects PostgreSQL at `${USER_DB_URL:jdbc:postgresql://localhost:5433/quickkart_users}` (see [user-service/src/main/resources/application.yaml](user-service/src/main/resources/application.yaml)).
-
-* **Status:** Currently contains only `UserServiceApplication` (no controllers or Docker service wired yet).
-
----
-
-## 7. Production Build Process
-
-When building a deployable JAR image (not for live development):
-
-1. Package the JAR from the root folder:
-
-```powershell
-.\mvnw.cmd clean package -DskipTests
-```
-
-2. Build the production image using [product-service/Dockerfile](product-service/Dockerfile):
-
-```powershell
-docker build -f product-service/Dockerfile -t quickkart-product-service:prod ./product-service
-```
-
-3. Run the production container:
-
-```powershell
-docker run --rm -p 8001:8001 quickkart-product-service:prod
-```
-
----
-
-## 8. Troubleshooting & Known Repo Notes
-
-### Common errors
-
-| Error | Cause | Fix |
+| Area | What it does | Status |
 | :--- | :--- | :--- |
-| `mvnw.cmd : The term 'mvnw.cmd' is not recognized` | Running from a subfolder (like `user-service`) or missing `.\` in PowerShell | `cd D:\Project\quickkart` and run `.\mvnw.cmd ...` |
-| `Error: Unable to access jarfile app.jar` | Docker reused an old cached production image | Run `docker compose up --build` once |
-| Hot reload does not trigger after editing `pom.xml` | DevTools cannot load new JAR dependencies dynamically | Run `docker compose restart` |
+| **Product CRUD** | Create, Read All, Read By ID, Update, Delete on `/api/products` | Active |
+| **PostgreSQL + JPA** | Persists products in `products` table via `ProductRepository` | Active |
+| **Redis Caching** | Caches `ProductService:product::{id}` and `ProductService:products::all` via common YAML config | Active |
+| **Validation** | Validates request JSON (`@Valid`) and path ID (`@Positive`) | Active |
+| **Error Handling** | Unified JSON `ErrorResponse` for 400, 404, 405, 409, 500, and 503 errors | Active |
+| **Trace Logging** | Adds `X-Trace-Id` header and MDC `traceId` to every log line | Active |
+| **Live Docker Dev** | Volume mount + polling compiler + `spring-boot-devtools` | Active |
+| **User Service** | Boot skeleton wired to `user-db` (`quickkart_users` on `5433`) | Skeleton |
 
-### Repo notes to keep in mind
+---
 
-* **Commented DB/Redis in `docker-compose.yml`:** If you uncomment `user-db`, `product-db`, `redis`, and their volume names (`user-db-data`, `product-db-data`, `redis-data`), place the services under `services:` (2-space indent) and the volume names under `volumes:` (2-space indent).
+## 2. High-Level Architecture (HLD)
 
-* **`user-service` exception scanning:** [UserServiceApplication.java](user-service/src/main/java/com/example/UserService/UserServiceApplication.java) does not yet include `scanBasePackages = {"com.example", "com.quickkart"}`, which is needed to pick up `GlobalExceptionHandler` from `common-module`.
+```mermaid
+flowchart LR
+    C["Client / Swagger UI"] -->|":8001"| PS["product-service"]
+    C -.->|"Future"| US["user-service"]
 
-* **`TraceIdFilter.java`:** Currently empty and inside `common-module/src/main/java/com/quickkart/common/ filter/` (folder name starts with a space).
+    PS --> CM["common-module"]
+    US --> CM
+
+    PS -->|"Cache (10m TTL)"| R[("Redis :6379")]
+    PS -->|"JPA"| PDB[("product-db :5434")]
+    US -.->|"JPA"| UDB[("user-db :5433")]
+```
+
+* **`common-module`:** Shared exception handling, `TraceIdFilter`, `ErrorResponse`, and constants.
+* **`product-service`:** Active REST service with PostgreSQL persistence and Redis cache-aside pattern.
+* **`user-service`:** Ready skeleton with `user-db` configured in Docker Compose.
+
+---
+
+## 3. Low-Level Architecture (LLD)
+
+### Layered Classes & Stereotype Annotations
+
+| Layer | Class / Interface | Annotation | Role |
+| :--- | :--- | :--- | :--- |
+| **Common YAML** | `application-common.yaml` | YAML (`spring.config.import`) | Maps `.env` keys to shared Redis, cache, trace, and logging properties |
+| **Environment File** | `.env` (gitignored) | `.env` | Holds hosts, ports, DB credentials, Redis settings, and runtime toggles |
+| **Common Cache Config** | `CommonRedisConfig`, `CommonCacheProperties`, `CommonCacheService` | `@Configuration`, `@Component` | YAML-driven Redis template, cache manager, and cache helper |
+| **Product Cache Props** | `ProductCacheProperties` | `@ConfigurationProperties` | Binds `quickkart.product-cache.*` (`item-cache`, `list-cache`, `list-key`) |
+| **Common Trace Config** | `CommonTraceProperties` | `@ConfigurationProperties` | YAML-driven trace header and log settings (`quickkart.trace.*`) |
+| **Filter** | `TraceIdFilter` | `@Component` | Assigns `traceId` to MDC and logs request timing |
+| **Controller** | `ProductController` | `@RestController`, `@Validated` | Exposes HTTP endpoints returning `ResponseEntity` |
+| **Service Contract** | `ProductService` | Interface | Declares Product CRUD methods |
+| **Service Impl** | `ProductServiceImpl` | `@Service`, `@Transactional` | Validation checks, DB calls, and Redis cache rules |
+| **Repository** | `ProductRepository` | `@Repository` | `JpaRepository<Product, Long>` database access |
+| **Common Advice** | `GlobalExceptionHandler`, `CommonPersistenceExceptionHandler` | `@RestControllerAdvice` | Handles API, validation, DB constraint, and DB/Redis outage errors |
+| **JPA Advice** | `PersistenceExceptionHandler` | `@RestControllerAdvice` | Handles JPA `EntityNotFoundException` |
+
+### Request, Cache, & Error Flow
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant F as TraceIdFilter
+    participant Ctrl as ProductController
+    participant Svc as ProductServiceImpl
+    participant R as Redis
+    participant DB as PostgreSQL
+    participant Err as GlobalExceptionHandler
+
+    C->>F: GET /api/products/{id}
+    F->>Ctrl: Set traceId + X-Trace-Id
+    Ctrl->>Svc: getById(id)
+    Svc->>R: Check product::{id}
+
+    alt Cache Hit
+        R-->>C: 200 OK (Cached JSON)
+    else Cache Miss
+        Svc->>DB: SELECT * FROM products WHERE id=?
+        alt Found
+            DB-->>R: Save JSON (TTL 10m)
+            R-->>C: 200 OK (JSON)
+        else Not Found
+            Svc-->>Err: Throw ApiException (404)
+            Err-->>C: 404 JSON + traceId
+        end
+    end
+```
+
+---
+
+## 4. ER Diagram & Database Model
+
+```mermaid
+erDiagram
+    PRODUCT {
+        Long id PK
+        String name "NotNull"
+        String description
+        Double price "Positive"
+        Integer stock "Min 0"
+        String category
+        LocalDateTime createdAt
+        LocalDateTime updatedAt
+    }
+
+    USER_PLANNED {
+        Long id PK
+        String email UK
+        String passwordHash
+        Boolean active
+    }
+
+    ORDER_PLANNED {
+        Long id PK
+        Long userId FK
+        Long productId FK
+        String status
+    }
+
+    USER_PLANNED ||--o{ ORDER_PLANNED : "places"
+    PRODUCT ||--o{ ORDER_PLANNED : "contains"
+```
+
+### `Product` Validation & Column Rules
+
+| Field | Type | Rule / Default |
+| :--- | :--- | :--- |
+| `id` | `Long` | Auto-generated PK (`@Positive` on path queries) |
+| `name` | `String` | `@NotBlank`, max 150 chars |
+| `description` | `String` | Optional, max 1000 chars |
+| `price` | `Double` | `@NotNull`, `@Positive` |
+| `stock` | `Integer` | `@Min(0)`, defaults to `0` if omitted |
+| `category` | `String` | Optional, max 100 chars |
+| `createdAt` / `updatedAt` | `LocalDateTime` | Managed automatically via `@PrePersist` / `@PreUpdate` |
+
+---
+
+## 5. API Reference
+
+| Method | Endpoint | Success | Cache Action |
+| :--- | :--- | :--- | :--- |
+| `POST` | `/api/products` | `201 Created` | Saves `product::{id}`, clears `products::all` |
+| `GET` | `/api/products` | `200 OK` | Reads/caches `products::all` |
+| `GET` | `/api/products/{id}` | `200 OK` | Reads/caches `product::{id}` |
+| `PUT` | `/api/products/{id}` | `200 OK` | Updates `product::{id}`, clears `products::all` |
+| `DELETE` | `/api/products/{id}` | `204 No Content` | Evicts `product::{id}` and `products::all` |
+
+### Sample Error Response (`404` / `400`)
+
+```json
+{
+  "timestamp": "2026-12-04T12:15:10.123",
+  "status": 404,
+  "error": "NOT_FOUND",
+  "errorCode": "PRODUCT_NOT_FOUND",
+  "message": "Product not found with id: 99",
+  "path": "/api/products/99",
+  "traceId": "a1b2c3d4e5f6"
+}
+```
+
+---
+
+## 6. How Live Reload Works
+
+```mermaid
+flowchart LR
+    A["Save file (Ctrl+S)"] --> B["Mounted volume (.:/app)"]
+    B --> C["dev-entrypoint.sh detects edit"]
+    C --> D["mvn -o compile updates target/classes"]
+    D --> E["spring-boot-devtools restarts app"]
+```
+
+* **No `docker build` needed on code edits:** [Dockerfile.dev](product-service/Dockerfile.dev) only runs Maven + Java 17; your source lives on your laptop via `.:/app`.
+* **Windows-safe watcher:** [dev-entrypoint.sh](product-service/dev-entrypoint.sh) polls timestamps every `1s` so Windows file saves never get missed.
+* **Multi-module support:** Edits in `common-module` trigger recompile for both `common-module` and `product-service`.
+
+---
+
+## 7. Developer Commands Cheat Sheet
+
+| Goal | Command |
+| :--- | :--- |
+| **First-time start (or after Dockerfile change)** | `docker compose up --build` |
+| **Normal start (foreground logs)** | `docker compose up` |
+| **Normal start (background)** | `docker compose up -d` |
+| **View app logs** | `docker compose logs -f product-service` |
+| **Restart after `pom.xml` edit** | `docker compose restart product-service` |
+| **Stop all (keeps DB, Redis, Maven data)** | `docker compose down` |
+| **Check keys in Redis** | `docker exec -it redis redis-cli KEYS "*"` |
+| **Check rows in Postgres** | `docker exec -it product-db psql -U quickkart_product -d quickkart_products -c "SELECT * FROM products;"` |
+| **Run only DB + Redis for local IDE run** | `docker compose up -d product-db redis` |
+| **Run `product-service` locally (Windows)** | `.\mvnw.cmd -pl common-module -am install -DskipTests` then `.\mvnw.cmd -pl product-service spring-boot:run` |
+| **Build production JAR + Docker image** | `.\mvnw.cmd clean package -DskipTests` then `docker build -f product-service/Dockerfile -t quickkart-product-service:prod ./product-service` |
+
+> [!WARNING]
+> Do not run `docker compose down -v` unless you want to delete your PostgreSQL data, Redis cache, and Maven `.m2` volume.
+
+---
+
+## 8. Project Layout
+
+```text
+quickkart/
+├── pom.xml                                  # Parent POM (Spring Boot 3.3.0, Java 17)
+├── docker-compose.yml                       # Dev stack (product-service, product-db, user-db, redis)
+├── common-module/
+│   └── src/main/
+│       ├── resources/application-common.yaml
+│       └── java/com/quickkart/
+│           ├── common/
+│           │   ├── config/ (CommonCacheProperties, CommonRedisConfig, CommonTraceProperties)
+│           │   ├── errorResponse/ (ErrorResponse, ErrorResponseBuilder)
+│           │   ├── exception/ (ApiException, CommonPersistenceExceptionHandler, GlobalExceptionHandler)
+│           │   ├── filter/TraceIdFilter.java
+│           │   └── service/CommonCacheService.java
+│           └── resources/ (HttpCode, HttpStatus, Message)
+├── product-service/
+│   ├── Dockerfile                           # Production fat-JAR image
+│   ├── Dockerfile.dev                       # Dev live-reload image
+│   ├── dev-entrypoint.sh                    # Polling compiler + spring-boot:run
+│   └── src/main/java/com/example/productService/
+│       ├── ProductServiceApplication.java
+│       ├── config/ProductCacheProperties.java
+│       ├── controller/ProductController.java
+│       ├── entity/Product.java
+│       ├── exception/PersistenceExceptionHandler.java
+│       ├── repository/ProductRepository.java
+│       ├── request/ProductRequest.java
+│       ├── response/ProductResponse.java
+│       ├── service/ProductService.java
+│       └── serviceImpl/ProductServiceImpl.java
+└── user-service/
+    └── src/main/java/com/example/UserService/UserServiceApplication.java
+```
+
+---
+
+## 9. Troubleshooting & Notes
+
+| Issue | Fix |
+| :--- | :--- |
+| `mvnw.cmd : The term 'mvnw.cmd' is not recognized` | Run from `D:\Project\quickkart` and prefix with `.\` (`.\mvnw.cmd ...`). |
+| `Error: Unable to access jarfile app.jar` | Run `docker compose up --build` once to replace the old cached image. |
+| New `pom.xml` library not loaded on save | Run `docker compose restart product-service`. |
+
+* **Optional cleanup:** You can delete the old empty `common-module/src/main/java/com/quickkart/common/ filter/` folder and the placeholder files `product-service/src/main/java/com/example/productService/serviceImpl/ProductService.java` and `product-service/src/main/java/com/example/productService/config/RedisConfig.java`.
+* **IntelliJ VS Code extension:** Activate **Java and Kotlin by IntelliJ IDEA** via `Ctrl+Shift+P` -> `Java and Kotlin by IntelliJ IDEA: Manage License` and disable conflicting Java extensions.

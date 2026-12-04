@@ -1,13 +1,39 @@
 spring:
+  config:
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:../.env[.properties]
+      - classpath:application-common.yaml
+---
+spring:
   application:
     name: ProductService
-#  datasource:
-#    url: ${PRODUCT_DB_URL:jdbc:postgresql://localhost:5434/quickkart_products}
-#    username: ${PRODUCT_DB_USERNAME:quickkart_product}
-#    password: ${PRODUCT_DB_PASSWORD:product_dev_only}
-#    driver-class-name: org.postgresql.Driver
-#  jpa:
-#    open-in-view: false
+  datasource:
+    url: jdbc:postgresql://${PRODUCT_DB_HOST}:${PRODUCT_DB_PORT}/${PRODUCT_DB_NAME}
+    username: ${PRODUCT_DB_USERNAME}
+    password: ${PRODUCT_DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: ${JPA_DDL_AUTO}
+    show-sql: ${JPA_SHOW_SQL:false}
+    properties:
+      hibernate:
+        format_sql: true
+
+quickkart:
+  cache:
+    enabled: ${PRODUCT_CACHE_ENABLED}
+    caches:
+      - name: product
+        ttl: ${PRODUCT_CACHE_TTL}
+      - name: products
+        ttl: ${PRODUCTS_LIST_CACHE_TTL}
+  product-cache:
+    item-cache: product
+    list-cache: products
+    list-key: all
 
 springdoc:
   swagger-ui:
@@ -16,12 +42,4 @@ springdoc:
     path: /v3/api-docs
 
 server:
-  port: 8001
-
-logging:
-  level:
-    root: INFO
-    com.example: DEBUG
-    com.quickkart: DEBUG
-  pattern:
-    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{traceId:-no-trace}] %logger{36} - %msg%n"
+  port: ${PRODUCT_SERVICE_PORT}

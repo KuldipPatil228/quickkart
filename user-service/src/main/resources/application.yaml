@@ -1,18 +1,27 @@
 spring:
+  config:
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:../.env[.properties]
+      - classpath:application-common.yaml
+---
+spring:
   application:
     name: UserService
   datasource:
-    url: ${USER_DB_URL:jdbc:postgresql://localhost:5433/quickkart_users}
-    username: ${USER_DB_USERNAME:quickkart_user}
-    password: ${USER_DB_PASSWORD:user_dev_only}
+    url: jdbc:postgresql://${USER_DB_HOST}:${USER_DB_PORT}/${USER_DB_NAME}
+    username: ${USER_DB_USERNAME}
+    password: ${USER_DB_PASSWORD}
     driver-class-name: org.postgresql.Driver
   jpa:
     open-in-view: false
+    hibernate:
+      ddl-auto: ${JPA_DDL_AUTO}
+    show-sql: ${JPA_SHOW_SQL:false}
 
-logging:
-  level:
-    root: INFO
-    com.example: DEBUG
-    com.quickkart: DEBUG
-  pattern:
-    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{traceId:-no-trace}] %logger{36} - %msg%n"
+quickkart:
+  cache:
+    enabled: ${USER_CACHE_ENABLED:false}
+
+server:
+  port: ${USER_SERVICE_PORT}

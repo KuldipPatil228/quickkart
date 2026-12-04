@@ -1,0 +1,32 @@
+spring:
+  data:
+    redis:
+      host: ${REDIS_HOST}
+      port: ${REDIS_PORT}
+      timeout: ${REDIS_TIMEOUT:2000ms}
+  cache:
+    type: redis
+
+quickkart:
+  cache:
+    enabled: ${CACHE_ENABLED:false}
+    default-ttl: ${CACHE_DEFAULT_TTL:10m}
+    cache-null-values: false
+    use-key-prefix: true
+    key-prefix: "${CACHE_KEY_PREFIX:${spring.application.name}:}"
+  trace:
+    enabled: ${TRACE_ENABLED:true}
+    header-name: X-Trace-Id
+    id-length: 12
+    quiet-log-prefixes:
+      - /swagger-ui
+      - /v3/api-docs
+      - /webjars
+
+logging:
+  level:
+    root: ${LOG_LEVEL_ROOT:INFO}
+    com.example: ${LOG_LEVEL_APP:DEBUG}
+    com.quickkart: ${LOG_LEVEL_APP:DEBUG}
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{traceId:-no-trace}] %logger{36} - %msg%n"
