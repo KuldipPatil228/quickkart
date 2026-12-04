@@ -1,0 +1,18 @@
+spring:
+  application:
+    name: UserService
+  datasource:
+    url: ${USER_DB_URL:jdbc:postgresql://localhost:5433/quickkart_users}
+    username: ${USER_DB_USERNAME:quickkart_user}
+    password: ${USER_DB_PASSWORD:user_dev_only}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    open-in-view: false
+
+logging:
+  level:
+    root: INFO
+    com.example: DEBUG
+    com.quickkart: DEBUG
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{traceId:-no-trace}] %logger{36} - %msg%n"

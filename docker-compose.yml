@@ -1,0 +1,62 @@
+services:
+  product-service:
+    build:
+      context: .
+      dockerfile: product-service/Dockerfile.dev
+    container_name: product-service
+    ports:
+      - "8001:8001"
+    volumes:
+      - .:/app
+      - maven-repo:/root/.m2
+    environment:
+      - SPRING_DEVTOOLS_RESTART_ENABLED=true
+      - SPRING_DEVTOOLS_RESTART_POLL_INTERVAL=1s
+      - SPRING_DEVTOOLS_RESTART_QUIET_PERIOD=400ms
+      - SPRING_DEVTOOLS_RESTART_ADDITIONAL_PATHS=/app/common-module/target/classes
+
+volumes:
+  maven-repo:
+
+#  user-db:
+#    image: postgres:16-alpine
+#    environment:
+#      POSTGRES_DB: quickkart_users
+#      POSTGRES_USER: ${USER_DB_USERNAME:-quickkart_user}
+#      POSTGRES_PASSWORD: ${USER_DB_PASSWORD:-user_dev_only}
+#    ports:
+#      - "5433:5432"
+#    volumes:
+#      - user-db-data:/var/lib/postgresql/data
+#    healthcheck:
+#      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+#      interval: 5s
+#      timeout: 5s
+#      retries: 10
+#
+#  product-db:
+#    image: postgres:16-alpine
+#    environment:
+#      POSTGRES_DB: quickkart_products
+#      POSTGRES_USER: ${PRODUCT_DB_USERNAME:-quickkart_product}
+#      POSTGRES_PASSWORD: ${PRODUCT_DB_PASSWORD:-product_dev_only}
+#    ports:
+#      - "5434:5432"
+#    volumes:
+#      - product-db-data:/var/lib/postgresql/data
+#    healthcheck:
+#      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+#      interval: 5s
+#      timeout: 5s
+#      retries: 10
+#
+#  redis:
+#    image: redis:7-alpine
+#    ports:
+#      - "6379:6379"
+#    volumes:
+#      - redis-data:/data
+#
+#  user-db-data:
+#  product-db-data:
+#  redis-data:

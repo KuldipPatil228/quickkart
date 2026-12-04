@@ -1,0 +1,27 @@
+spring:
+  application:
+    name: ProductService
+#  datasource:
+#    url: ${PRODUCT_DB_URL:jdbc:postgresql://localhost:5434/quickkart_products}
+#    username: ${PRODUCT_DB_USERNAME:quickkart_product}
+#    password: ${PRODUCT_DB_PASSWORD:product_dev_only}
+#    driver-class-name: org.postgresql.Driver
+#  jpa:
+#    open-in-view: false
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /v3/api-docs
+
+server:
+  port: 8001
+
+logging:
+  level:
+    root: INFO
+    com.example: DEBUG
+    com.quickkart: DEBUG
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{traceId:-no-trace}] %logger{36} - %msg%n"
