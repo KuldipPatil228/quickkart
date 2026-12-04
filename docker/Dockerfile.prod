@@ -1,0 +1,51 @@
+# Stage 1: Build fat JAR and minimal custom Java 17 JRE using jdeps + jlink
+FROM maven:3.9-eclipse-temurin-17-alpine AS build
+
+ARG SERVICE_MODULE=product-service
+
+WORKDIR /workspace
+
+COPY pom.xml .
+COPY common-module ./common-module
+COPY product-service ./product-service
+COPY user-service ./user-service
+
+RUN mvn -B -pl "${SERVICE_MODULE}" -am package -DskipTests \
+    && cp "/workspace/${SERVICE_MODULE}/target/"*.jar /workspace/app.jar \
+    && mkdir -p /workspace/unpacked \
+    && cd /workspace/unpacked \
+    && jar xf /workspace/app.jar \
+    && jdeps --ignore-missing-deps -q --recursive --multi-release 17 --print-module-deps --class-path 'BOOT-INF/lib/*' BOOT-INF/classes > /tmp/modules.txt \
+    && MODULES="$(tr -d '[:space:]' < /tmp/modules.txt)" \
+    && EXTRA="jdk.crypto.ec,jdk.unsupported,jdk.management,java.naming,java.sql,java.instrument,java.xml" \
+    && ALL_MODULES="${MODULES:+${MODULES},}${EXTRA}" \
+    && jlink \
+        --add-modules "${ALL_MODULES}" \
+        --strip-debug \
+        --no-header-files \
+        --no-man-pages \
+        --compress=2 \
+        --output /opt/jre-minimal
+
+# Stage 2: Minimal Alpine production runtime (< 150 MB)
+FROM alpine:3.20
+
+ARG APP_PORT=8001
+
+ENV JAVA_HOME=/opt/jre-minimal
+ENV PATH="$JAVA_HOME/bin:$PATH"
+ENV JAVA_OPTS=""
+
+WORKDIR /app
+
+RUN addgroup -S spring && adduser -S spring -G spring
+
+COPY --from=build /opt/jre-minimal /opt/jre-minimal
+COPY --from=build /workspace/app.jar /app/app.jar
+
+RUN chown -R spring:spring /app
+USER spring:spring
+
+EXPOSE ${APP_PORT}
+
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

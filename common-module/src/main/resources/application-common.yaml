@@ -6,6 +6,12 @@ spring:
       timeout: ${REDIS_TIMEOUT:2000ms}
   cache:
     type: redis
+  jpa:
+    open-in-view: false
+  flyway:
+    enabled: true
+    create-schemas: true
+    baseline-on-migrate: true
 
 quickkart:
   cache:
@@ -22,11 +28,80 @@ quickkart:
       - /swagger-ui
       - /v3/api-docs
       - /webjars
+      - /actuator
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+logging:
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{traceId:-no-trace}] %logger{36} - %msg%n"
+
+---
+spring:
+  config:
+    activate:
+      on-profile: dev
+  jpa:
+    hibernate:
+      ddl-auto: ${JPA_DDL_AUTO:update}
+    show-sql: ${JPA_SHOW_SQL:false}
+    properties:
+      hibernate:
+        format_sql: true
+
+management:
+  endpoint:
+    health:
+      show-details: always
+
+springdoc:
+  swagger-ui:
+    enabled: true
+  api-docs:
+    enabled: true
 
 logging:
   level:
     root: ${LOG_LEVEL_ROOT:INFO}
     com.example: ${LOG_LEVEL_APP:DEBUG}
     com.quickkart: ${LOG_LEVEL_APP:DEBUG}
-  pattern:
-    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level [%X{traceId:-no-trace}] %logger{36} - %msg%n"
+
+---
+spring:
+  config:
+    activate:
+      on-profile: prod
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    show-sql: false
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+
+server:
+  shutdown: graceful
+
+management:
+  endpoint:
+    health:
+      show-details: when_authorized
+
+springdoc:
+  swagger-ui:
+    enabled: false
+  api-docs:
+    enabled: false
+
+logging:
+  level:
+    root: INFO
+    com.example: ${LOG_LEVEL_APP:INFO}
+    com.quickkart: ${LOG_LEVEL_APP:INFO}

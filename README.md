@@ -1,20 +1,29 @@
 # QuickKart
 
-Multi-module **Spring Boot 3.3** (`Java 17`) e-commerce backend with **PostgreSQL**, **Redis JSON caching**, **trace-ID logging**, and **live-reload Docker development**.
+Multi-module **Spring Boot 3.3** (`Java 17`) e-commerce backend with **Shared PostgreSQL (isolated schemas + Flyway)**, **Redis JSON caching**, **trace-ID logging**, and **Dev / Prod Docker environments**.
 
 * **Product API:** `http://localhost:8001/api/products`
-* **Swagger UI:** `http://localhost:8001/swagger-ui.html`
-* **OpenAPI Spec:** `http://localhost:8001/v3/api-docs`
+* **Product Swagger UI (`dev` only):** `http://localhost:8001/swagger-ui.html`
+* **Actuator Health:** `http://localhost:8001/actuator/health` and `http://localhost:8002/actuator/health`
 
 ---
 
-## Quick Start (3 Steps)
+## Quick Start (Dev vs Prod)
 
-Create your local `.env` file in `D:\Project\quickkart\.env` (gitignored), then start Docker:
+Run everything from the root folder (`D:\Project\quickkart`):
+
+### Development (`dev` profile + live reload)
 
 ```powershell
 cd D:\Project\quickkart
-docker compose up --build
+docker compose up -d --build
+```
+
+### Production (`prod` profile + slim `< 150 MB` `alpine` + `jlink` images)
+
+```powershell
+cd D:\Project\quickkart
+docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 ```
 
 * **Daily start (after first build):** `docker compose up`
@@ -42,13 +51,15 @@ docker compose up --build
 | Area | What it does | Status |
 | :--- | :--- | :--- |
 | **Product CRUD** | Create, Read All, Read By ID, Update, Delete on `/api/products` | Active |
-| **PostgreSQL + JPA** | Persists products in `products` table via `ProductRepository` | Active |
+| **Shared PostgreSQL + Flyway** | Single `quickkart` DB with isolated schemas (`product_schema`, `user_schema`) + Flyway migrations | Active |
+| **Dev & Prod Profiles** | `dev` (hot reload, Swagger, `DEBUG`) and `prod` (`validate` schema, `INFO`, graceful shutdown, `< 150 MB` images) | Active |
+| **Actuator Health** | Exposes `/actuator/health` and `/actuator/info` for container healthchecks | Active |
 | **Redis Caching** | Caches `ProductService:product::{id}` and `ProductService:products::all` via common YAML config | Active |
 | **Validation** | Validates request JSON (`@Valid`) and path ID (`@Positive`) | Active |
 | **Error Handling** | Unified JSON `ErrorResponse` for 400, 404, 405, 409, 500, and 503 errors | Active |
 | **Trace Logging** | Adds `X-Trace-Id` header and MDC `traceId` to every log line | Active |
-| **Live Docker Dev** | Volume mount + polling compiler + `spring-boot-devtools` | Active |
-| **User Service** | Boot skeleton wired to `user-db` (`quickkart_users` on `5433`) | Skeleton |
+| **Live Docker Dev** | Shared `docker/Dockerfile.dev` + polling compiler (`flock`-safe) + `spring-boot-devtools` | Active |
+| **User Service** | Boot service wired to `user_schema`, Flyway `users` table, and Docker on `:8002` | Phase 1 Ready |
 
 ---
 
@@ -63,13 +74,14 @@ flowchart LR
     US --> CM
 
     PS -->|"Cache (10m TTL)"| R[("Redis :6379")]
-    PS -->|"JPA"| PDB[("product-db :5434")]
-    US -.->|"JPA"| UDB[("user-db :5433")]
+    PS -->|"JPA (product_schema)"| DB[("quickkart-db :5434")]
+    US -->|"JPA (user_schema)"| DB
+    US -->|"Cache Ready"| R
 ```
 
-* **`common-module`:** Shared exception handling, `TraceIdFilter`, `ErrorResponse`, and constants.
-* **`product-service`:** Active REST service with PostgreSQL persistence and Redis cache-aside pattern.
-* **`user-service`:** Ready skeleton with `user-db` configured in Docker Compose.
+* **`common-module`:** Shared exception handling, `TraceIdFilter`, `ErrorResponse`, `CommonRedisConfig`, Actuator, and `dev`/`prod` profiles.
+* **`product-service`:** Active REST service (`8001`) using `product_schema` and Redis cache-aside pattern.
+* **`user-service`:** Boot service (`8002`) wired to `user_schema` with Flyway `users` migration ready for Phase 2 CRUD.
 
 ---
 
@@ -225,10 +237,10 @@ flowchart LR
 | **Restart after `pom.xml` edit** | `docker compose restart product-service` |
 | **Stop all (keeps DB, Redis, Maven data)** | `docker compose down` |
 | **Check keys in Redis** | `docker exec -it redis redis-cli KEYS "*"` |
-| **Check rows in Postgres** | `docker exec -it product-db psql -U quickkart_product -d quickkart_products -c "SELECT * FROM products;"` |
-| **Run only DB + Redis for local IDE run** | `docker compose up -d product-db redis` |
+| **Check rows in Postgres (`product_schema`)** | `docker exec -it quickkart-db psql -U quickkart_admin -d quickkart -c "SELECT * FROM product_schema.products;"` |
+| **Run only DB + Redis for local IDE run** | `docker compose up -d quickkart-db redis` |
 | **Run `product-service` locally (Windows)** | `.\mvnw.cmd -pl common-module -am install -DskipTests` then `.\mvnw.cmd -pl product-service spring-boot:run` |
-| **Build production JAR + Docker image** | `.\mvnw.cmd clean package -DskipTests` then `docker build -f product-service/Dockerfile -t quickkart-product-service:prod ./product-service` |
+| **Start Production stack** | `docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build` |
 
 > [!WARNING]
 > Do not run `docker compose down -v` unless you want to delete your PostgreSQL data, Redis cache, and Maven `.m2` volume.
@@ -240,10 +252,16 @@ flowchart LR
 ```text
 quickkart/
 ├── pom.xml                                  # Parent POM (Spring Boot 3.3.0, Java 17)
-├── docker-compose.yml                       # Dev stack (product-service, product-db, user-db, redis)
+├── docker-compose.yml                       # Dev stack (quickkart-db, redis, product-service, user-service)
+├── docker-compose.prod.yml                  # Prod stack (alpine + jlink images, healthchecks, restart policies)
+├── docker/
+│   ├── Dockerfile.dev                       # Shared dev live-reload image
+│   ├── Dockerfile.prod                      # Shared multi-stage alpine + jlink prod image (< 150 MB)
+│   ├── dev-entrypoint.sh                    # Shared flock-safe polling compiler + spring-boot:run
+│   └── postgres/init-schemas.sql            # Creates product_schema, user_schema, order_schema
 ├── common-module/
 │   └── src/main/
-│       ├── resources/application-common.yaml
+│       ├── resources/application-common.yaml # Shared defaults + dev and prod profiles
 │       └── java/com/quickkart/
 │           ├── common/
 │           │   ├── config/ (CommonCacheProperties, CommonRedisConfig, CommonTraceProperties)
@@ -253,22 +271,27 @@ quickkart/
 │           │   └── service/CommonCacheService.java
 │           └── resources/ (HttpCode, HttpStatus, Message)
 ├── product-service/
-│   ├── Dockerfile                           # Production fat-JAR image
-│   ├── Dockerfile.dev                       # Dev live-reload image
-│   ├── dev-entrypoint.sh                    # Polling compiler + spring-boot:run
-│   └── src/main/java/com/example/productService/
-│       ├── ProductServiceApplication.java
-│       ├── config/ProductCacheProperties.java
-│       ├── controller/ProductController.java
-│       ├── entity/Product.java
-│       ├── exception/PersistenceExceptionHandler.java
-│       ├── repository/ProductRepository.java
-│       ├── request/ProductRequest.java
-│       ├── response/ProductResponse.java
-│       ├── service/ProductService.java
-│       └── serviceImpl/ProductServiceImpl.java
+│   └── src/main/
+│       ├── resources/
+│       │   ├── application.yaml
+│       │   └── db/migration/V1__init_products_table.sql
+│       └── java/com/example/productService/
+│           ├── ProductServiceApplication.java
+│           ├── config/ProductCacheProperties.java
+│           ├── controller/ProductController.java
+│           ├── entity/Product.java
+│           ├── exception/PersistenceExceptionHandler.java
+│           ├── repository/ProductRepository.java
+│           ├── request/ProductRequest.java
+│           ├── response/ProductResponse.java
+│           ├── service/ProductService.java
+│           └── serviceImpl/ProductServiceImpl.java
 └── user-service/
-    └── src/main/java/com/example/UserService/UserServiceApplication.java
+    └── src/main/
+        ├── resources/
+        │   ├── application.yaml
+        │   └── db/migration/V1__init_users_table.sql
+        └── java/com/example/UserService/UserServiceApplication.java
 ```
 
 ---

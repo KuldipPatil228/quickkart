@@ -1,0 +1,15 @@
+FROM maven:3.9-eclipse-temurin-17
+
+ARG SERVICE_MODULE=product-service
+ARG APP_PORT=8001
+
+ENV SERVICE_MODULE=${SERVICE_MODULE}
+
+WORKDIR /app
+
+COPY docker/dev-entrypoint.sh /usr/local/bin/dev-entrypoint.sh
+RUN sed -i 's/\r$//' /usr/local/bin/dev-entrypoint.sh && chmod +x /usr/local/bin/dev-entrypoint.sh
+
+EXPOSE ${APP_PORT}
+
+ENTRYPOINT ["/usr/local/bin/dev-entrypoint.sh"]

@@ -1,58 +1,16 @@
 services:
-  product-service:
-    build:
-      context: .
-      dockerfile: product-service/Dockerfile.dev
-    container_name: product-service
-    env_file:
-      - .env
-    ports:
-      - "${PRODUCT_SERVICE_PORT}:${PRODUCT_SERVICE_PORT}"
-    volumes:
-      - .:/app
-      - maven-repo:/root/.m2
-    environment:
-      - SPRING_DEVTOOLS_RESTART_ENABLED=true
-      - SPRING_DEVTOOLS_RESTART_POLL_INTERVAL=1s
-      - SPRING_DEVTOOLS_RESTART_QUIET_PERIOD=400ms
-      - SPRING_DEVTOOLS_RESTART_ADDITIONAL_PATHS=/app/common-module/target/classes
-      - PRODUCT_DB_HOST=product-db
-      - PRODUCT_DB_PORT=5432
-      - REDIS_HOST=redis
-    depends_on:
-      product-db:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-
-  user-db:
+  quickkart-db:
     image: postgres:16-alpine
-    container_name: user-db
+    container_name: quickkart-db
     environment:
-      POSTGRES_DB: ${USER_DB_NAME}
-      POSTGRES_USER: ${USER_DB_USERNAME}
-      POSTGRES_PASSWORD: ${USER_DB_PASSWORD}
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
     ports:
-      - "${USER_DB_PORT}:5432"
+      - "${DB_PORT}:5432"
     volumes:
-      - user-db-data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  product-db:
-    image: postgres:16-alpine
-    container_name: product-db
-    environment:
-      POSTGRES_DB: ${PRODUCT_DB_NAME}
-      POSTGRES_USER: ${PRODUCT_DB_USERNAME}
-      POSTGRES_PASSWORD: ${PRODUCT_DB_PASSWORD}
-    ports:
-      - "${PRODUCT_DB_PORT}:5432"
-    volumes:
-      - product-db-data:/var/lib/postgresql/data
+      - quickkart-db-data:/var/lib/postgresql/data
+      - ./docker/postgres/init-schemas.sql:/docker-entrypoint-initdb.d/init-schemas.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -72,8 +30,67 @@ services:
       timeout: 3s
       retries: 10
 
+  product-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.dev
+      args:
+        SERVICE_MODULE: product-service
+        APP_PORT: ${PRODUCT_SERVICE_PORT}
+    container_name: product-service
+    env_file:
+      - .env
+    ports:
+      - "${PRODUCT_SERVICE_PORT}:${PRODUCT_SERVICE_PORT}"
+    volumes:
+      - .:/app
+      - maven-repo:/root/.m2
+    environment:
+      - SPRING_PROFILES_ACTIVE=dev
+      - SPRING_DEVTOOLS_RESTART_ENABLED=true
+      - SPRING_DEVTOOLS_RESTART_POLL_INTERVAL=1s
+      - SPRING_DEVTOOLS_RESTART_QUIET_PERIOD=400ms
+      - SPRING_DEVTOOLS_RESTART_ADDITIONAL_PATHS=/app/common-module/target/classes
+      - DB_HOST=quickkart-db
+      - DB_PORT=5432
+      - REDIS_HOST=redis
+    depends_on:
+      quickkart-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  user-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.dev
+      args:
+        SERVICE_MODULE: user-service
+        APP_PORT: ${USER_SERVICE_PORT}
+    container_name: user-service
+    env_file:
+      - .env
+    ports:
+      - "${USER_SERVICE_PORT}:${USER_SERVICE_PORT}"
+    volumes:
+      - .:/app
+      - maven-repo:/root/.m2
+    environment:
+      - SPRING_PROFILES_ACTIVE=dev
+      - SPRING_DEVTOOLS_RESTART_ENABLED=true
+      - SPRING_DEVTOOLS_RESTART_POLL_INTERVAL=1s
+      - SPRING_DEVTOOLS_RESTART_QUIET_PERIOD=400ms
+      - SPRING_DEVTOOLS_RESTART_ADDITIONAL_PATHS=/app/common-module/target/classes
+      - DB_HOST=quickkart-db
+      - DB_PORT=5432
+      - REDIS_HOST=redis
+    depends_on:
+      quickkart-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
 volumes:
   maven-repo:
-  user-db-data:
-  product-db-data:
+  quickkart-db-data:
   redis-data:

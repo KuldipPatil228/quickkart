@@ -1,0 +1,99 @@
+services:
+  quickkart-db:
+    image: postgres:16-alpine
+    container_name: quickkart-db-prod
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME}
+      POSTGRES_USER: ${DB_USERNAME}
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    volumes:
+      - quickkart-db-prod-data:/var/lib/postgresql/data
+      - ./docker/postgres/init-schemas.sql:/docker-entrypoint-initdb.d/init-schemas.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: quickkart-redis-prod
+    restart: unless-stopped
+    volumes:
+      - redis-prod-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  product-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.prod
+      args:
+        SERVICE_MODULE: product-service
+        APP_PORT: ${PRODUCT_SERVICE_PORT}
+    image: quickkart-product-service:prod
+    container_name: product-service-prod
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    ports:
+      - "${PRODUCT_SERVICE_PORT}:${PRODUCT_SERVICE_PORT}"
+    environment:
+      - SPRING_PROFILES_ACTIVE=prod
+      - DB_HOST=quickkart-db
+      - DB_PORT=5432
+      - REDIS_HOST=redis
+      - JAVA_OPTS=-Xms128m -Xmx384m
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${PRODUCT_SERVICE_PORT}/actuator/health | grep -q UP"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      quickkart-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  user-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.prod
+      args:
+        SERVICE_MODULE: user-service
+        APP_PORT: ${USER_SERVICE_PORT}
+    image: quickkart-user-service:prod
+    container_name: user-service-prod
+    restart: unless-stopped
+    env_file:
+      - .env.prod
+    ports:
+      - "${USER_SERVICE_PORT}:${USER_SERVICE_PORT}"
+    environment:
+      - SPRING_PROFILES_ACTIVE=prod
+      - DB_HOST=quickkart-db
+      - DB_PORT=5432
+      - REDIS_HOST=redis
+      - JAVA_OPTS=-Xms128m -Xmx384m
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${USER_SERVICE_PORT}/actuator/health | grep -q UP"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      quickkart-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+volumes:
+  quickkart-db-prod-data:
+  redis-prod-data:
