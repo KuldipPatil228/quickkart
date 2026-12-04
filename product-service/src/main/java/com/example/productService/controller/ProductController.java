@@ -74,4 +74,28 @@ public class ProductController {
         log.info("Deleted product id={}", id);
         return ResponseEntity.noContent().build();
     }
+
+    // 6. Stock Reserve Karna (Sync order placement) - POST
+    // POST http://localhost:8001/api/products/1/reserve?quantity=2
+    @PostMapping("/{id}/reserve")
+    public ResponseEntity<ProductResponse> reserveStock(
+            @PathVariable @Positive(message = "Product id must be greater than 0") Long id,
+            @RequestParam @Positive(message = "Quantity must be greater than 0") Integer quantity) {
+        log.info("Reserving stock productId={} quantity={}", id, quantity);
+        ProductResponse updated = service.reserveStock(id, quantity);
+        log.info("Reserved stock productId={} remainingStock={}", updated.getId(), updated.getStock());
+        return ResponseEntity.ok(updated);
+    }
+
+    // 7. Stock Release Karna (Order cancel / rollback) - POST
+    // POST http://localhost:8001/api/products/1/release?quantity=2
+    @PostMapping("/{id}/release")
+    public ResponseEntity<ProductResponse> releaseStock(
+            @PathVariable @Positive(message = "Product id must be greater than 0") Long id,
+            @RequestParam @Positive(message = "Quantity must be greater than 0") Integer quantity) {
+        log.info("Releasing stock productId={} quantity={}", id, quantity);
+        ProductResponse updated = service.releaseStock(id, quantity);
+        log.info("Released stock productId={} updatedStock={}", updated.getId(), updated.getStock());
+        return ResponseEntity.ok(updated);
+    }
 }

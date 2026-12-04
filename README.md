@@ -2,9 +2,10 @@
 
 Multi-module **Spring Boot 3.3** (`Java 17`) e-commerce backend with **Shared PostgreSQL (isolated schemas + Flyway)**, **Redis JSON caching**, **trace-ID logging**, and **Dev / Prod Docker environments**.
 
-* **Product API:** `http://localhost:8001/api/products`
-* **Product Swagger UI (`dev` only):** `http://localhost:8001/swagger-ui.html`
-* **Actuator Health:** `http://localhost:8001/actuator/health` and `http://localhost:8002/actuator/health`
+* **Product API:** `http://localhost:8001/api/products` (Swagger: `http://localhost:8001/swagger-ui.html`)
+* **User API:** `http://localhost:8002/api/users` (Swagger: `http://localhost:8002/swagger-ui.html`)
+* **Order API:** `http://localhost:8003/api/orders` (Swagger: `http://localhost:8003/swagger-ui.html`)
+* **Actuator Health:** `http://localhost:8001/actuator/health`, `http://localhost:8002/actuator/health`, `http://localhost:8003/actuator/health`
 
 ---
 
@@ -50,8 +51,8 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 
 | Area | What it does | Status |
 | :--- | :--- | :--- |
-| **Product CRUD** | Create, Read All, Read By ID, Update, Delete on `/api/products` | Active |
-| **Shared PostgreSQL + Flyway** | Single `quickkart` DB with isolated schemas (`product_schema`, `user_schema`) + Flyway migrations | Active |
+| **Product CRUD & Stock** | Create, Read All, Read By ID, Update, Delete, plus pessimistic-lock stock `reserve` / `release` on `/api/products` | Active |
+| **Shared PostgreSQL + Flyway** | Single `quickkart` DB with isolated schemas (`product_schema`, `user_schema`, `order_schema`) + Flyway migrations | Active |
 | **Dev & Prod Profiles** | `dev` (hot reload, Swagger, `DEBUG`) and `prod` (`validate` schema, `INFO`, graceful shutdown, `< 150 MB` images) | Active |
 | **Actuator Health** | Exposes `/actuator/health` and `/actuator/info` for container healthchecks | Active |
 | **Redis Caching** | Caches `ProductService:product::{id}` and `ProductService:products::all` via common YAML config | Active |
@@ -59,7 +60,8 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 | **Error Handling** | Unified JSON `ErrorResponse` for 400, 404, 405, 409, 500, and 503 errors | Active |
 | **Trace Logging** | Adds `X-Trace-Id` header and MDC `traceId` to every log line | Active |
 | **Live Docker Dev** | Shared `docker/Dockerfile.dev` + polling compiler (`flock`-safe) + `spring-boot-devtools` | Active |
-| **User Service** | Boot service wired to `user_schema`, Flyway `users` table, and Docker on `:8002` | Phase 1 Ready |
+| **User CRUD & Redis** | Full `/api/users` CRUD (`user_schema.users`), PBKDF2 password hashing, Redis cache | Active |
+| **Order Sync & Resilience4j** | `/api/orders` place & cancel flow using `@HttpExchange` + `RestClient`, `X-Trace-Id` forwarding, compensating rollback, and circuit breakers | Active |
 
 ---
 
@@ -67,21 +69,29 @@ docker compose -f docker-compose.prod.yml --env-file .env.prod up -d --build
 
 ```mermaid
 flowchart LR
-    C["Client / Swagger UI"] -->|":8001"| PS["product-service"]
-    C -.->|"Future"| US["user-service"]
+    C["Client / Swagger UI"] -->|"REST :8001"| PS["product-service"]
+    C -->|"REST :8002"| US["user-service"]
+    C -->|"REST :8003"| OS["order-service"]
+
+    OS -->|"GET /api/users/{id}"| US
+    OS -->|"POST /api/products/{id}/reserve & release"| PS
 
     PS --> CM["common-module"]
     US --> CM
+    OS --> CM
 
     PS -->|"Cache (10m TTL)"| R[("Redis :6379")]
     PS -->|"JPA (product_schema)"| DB[("quickkart-db :5434")]
     US -->|"JPA (user_schema)"| DB
-    US -->|"Cache Ready"| R
+    US -->|"Cache (10m TTL)"| R
+    OS -->|"JPA (order_schema)"| DB
+    OS -->|"Cache (10m TTL)"| R
 ```
 
-* **`common-module`:** Shared exception handling, `TraceIdFilter`, `ErrorResponse`, `CommonRedisConfig`, Actuator, and `dev`/`prod` profiles.
-* **`product-service`:** Active REST service (`8001`) using `product_schema` and Redis cache-aside pattern.
-* **`user-service`:** Boot service (`8002`) wired to `user_schema` with Flyway `users` migration ready for Phase 2 CRUD.
+* **`common-module`:** Shared exception handling, `TraceIdFilter`, `DownstreamClientFactory`, `TraceIdClientInterceptor`, `ErrorResponse`, `CommonRedisConfig`, Resilience4j defaults, Actuator, and `dev`/`prod` profiles.
+* **`product-service`:** Active REST service (`8001`) using `product_schema`, Redis cache-aside pattern, and pessimistic-locked stock reserve/release endpoints.
+* **`user-service`:** Active REST service (`8002`) using `user_schema`, salted PBKDF2 password hashing, and Redis cache-aside pattern.
+* **`order-service`:** Active REST service (`8003`) using `order_schema`, Redis cache-aside pattern, sync `@HttpExchange` calls (`user-service`, `product-service`), Resilience4j circuit breakers, and compensating stock rollback.
 
 ---
 
@@ -193,6 +203,17 @@ erDiagram
 | `GET` | `/api/products/{id}` | `200 OK` | Reads/caches `product::{id}` |
 | `PUT` | `/api/products/{id}` | `200 OK` | Updates `product::{id}`, clears `products::all` |
 | `DELETE` | `/api/products/{id}` | `204 No Content` | Evicts `product::{id}` and `products::all` |
+| `POST` | `/api/products/{id}/reserve?quantity=N` | `200 OK` | Decrements stock (`PESSIMISTIC_WRITE`), refreshes `product::{id}`, clears `products::all` |
+| `POST` | `/api/products/{id}/release?quantity=N` | `200 OK` | Increments stock (`PESSIMISTIC_WRITE`), refreshes `product::{id}`, clears `products::all` |
+| `POST` | `/api/users` | `201 Created` | Hashes password, saves to `user_schema.users`, caches `user::{id}` |
+| `GET` | `/api/users` | `200 OK` | Reads/caches `users::all` |
+| `GET` | `/api/users/{id}` | `200 OK` | Reads/caches `user::{id}` |
+| `PUT` | `/api/users/{id}` | `200 OK` | Updates user, refreshes `user::{id}`, clears `users::all` |
+| `DELETE` | `/api/users/{id}` | `204 No Content` | Evicts `user::{id}` and `users::all` |
+| `POST` | `/api/orders` | `201 Created` | Verifies active user, reserves product stock, saves order, caches `order::{id}`, clears `orders::all` |
+| `GET` | `/api/orders` | `200 OK` | Reads/caches `orders::all` |
+| `GET` | `/api/orders/{id}` | `200 OK` | Reads/caches `order::{id}` |
+| `POST` | `/api/orders/{id}/cancel` | `200 OK` | Releases product stock, marks `CANCELLED`, refreshes `order::{id}`, clears `orders::all` |
 
 ### Sample Error Response (`404` / `400`)
 
@@ -252,7 +273,7 @@ flowchart LR
 ```text
 quickkart/
 ├── pom.xml                                  # Parent POM (Spring Boot 3.3.0, Java 17)
-├── docker-compose.yml                       # Dev stack (quickkart-db, redis, product-service, user-service)
+├── docker-compose.yml                       # Dev stack (quickkart-db, redis, product-service, user-service, order-service)
 ├── docker-compose.prod.yml                  # Prod stack (alpine + jlink images, healthchecks, restart policies)
 ├── docker/
 │   ├── Dockerfile.dev                       # Shared dev live-reload image
@@ -261,13 +282,14 @@ quickkart/
 │   └── postgres/init-schemas.sql            # Creates product_schema, user_schema, order_schema
 ├── common-module/
 │   └── src/main/
-│       ├── resources/application-common.yaml # Shared defaults + dev and prod profiles
+│       ├── resources/application-common.yaml # Shared defaults, Resilience4j, + dev and prod profiles
 │       └── java/com/quickkart/
 │           ├── common/
-│           │   ├── config/ (CommonCacheProperties, CommonRedisConfig, CommonTraceProperties)
+│           │   ├── config/ (CommonCacheProperties, CommonHttpClientProperties, CommonRedisConfig, CommonTraceProperties)
 │           │   ├── errorResponse/ (ErrorResponse, ErrorResponseBuilder)
 │           │   ├── exception/ (ApiException, CommonPersistenceExceptionHandler, GlobalExceptionHandler)
 │           │   ├── filter/TraceIdFilter.java
+│           │   ├── http/ (DownstreamClientFactory, TraceIdClientInterceptor)
 │           │   └── service/CommonCacheService.java
 │           └── resources/ (HttpCode, HttpStatus, Message)
 ├── product-service/
@@ -286,12 +308,37 @@ quickkart/
 │           ├── response/ProductResponse.java
 │           ├── service/ProductService.java
 │           └── serviceImpl/ProductServiceImpl.java
-└── user-service/
+├── user-service/
+│   └── src/main/
+│       ├── resources/
+│       │   ├── application.yaml
+│       │   └── db/migration/V1__init_users_table.sql
+│       └── java/com/example/UserService/
+│           ├── UserServiceApplication.java
+│           ├── config/UserCacheProperties.java
+│           ├── controller/UserController.java
+│           ├── entity/User.java
+│           ├── repository/UserRepository.java
+│           ├── request/ (UserRequest, UserUpdateRequest)
+│           ├── response/UserResponse.java
+│           ├── service/UserService.java
+│           └── serviceImpl/UserServiceImpl.java
+└── order-service/
     └── src/main/
         ├── resources/
         │   ├── application.yaml
-        │   └── db/migration/V1__init_users_table.sql
-        └── java/com/example/UserService/UserServiceApplication.java
+        │   └── db/migration/V1__init_orders_table.sql
+        └── java/com/example/orderService/
+            ├── OrderServiceApplication.java
+            ├── client/ (UserClient, ProductClient, DownstreamGateway)
+            ├── config/ (OrderCacheProperties, OrderClientProperties, OrderClientsConfig)
+            ├── controller/OrderController.java
+            ├── entity/ (Order, OrderStatus)
+            ├── repository/OrderRepository.java
+            ├── request/OrderRequest.java
+            ├── response/ (OrderResponse, UserSummaryResponse, ProductSummaryResponse)
+            ├── service/OrderService.java
+            └── serviceImpl/OrderServiceImpl.java
 ```
 
 ---

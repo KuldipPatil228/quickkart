@@ -9,6 +9,7 @@ COPY pom.xml .
 COPY common-module ./common-module
 COPY product-service ./product-service
 COPY user-service ./user-service
+COPY order-service ./order-service
 
 RUN mvn -B -pl "${SERVICE_MODULE}" -am package -DskipTests \
     && cp "/workspace/${SERVICE_MODULE}/target/"*.jar /workspace/app.jar \

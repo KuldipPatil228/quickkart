@@ -90,6 +90,42 @@ services:
       redis:
         condition: service_healthy
 
+  order-service:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.dev
+      args:
+        SERVICE_MODULE: order-service
+        APP_PORT: ${ORDER_SERVICE_PORT}
+    container_name: order-service
+    env_file:
+      - .env
+    ports:
+      - "${ORDER_SERVICE_PORT}:${ORDER_SERVICE_PORT}"
+    volumes:
+      - .:/app
+      - maven-repo:/root/.m2
+    environment:
+      - SPRING_PROFILES_ACTIVE=dev
+      - SPRING_DEVTOOLS_RESTART_ENABLED=true
+      - SPRING_DEVTOOLS_RESTART_POLL_INTERVAL=1s
+      - SPRING_DEVTOOLS_RESTART_QUIET_PERIOD=400ms
+      - SPRING_DEVTOOLS_RESTART_ADDITIONAL_PATHS=/app/common-module/target/classes
+      - DB_HOST=quickkart-db
+      - DB_PORT=5432
+      - REDIS_HOST=redis
+      - USER_SERVICE_URL=http://user-service:${USER_SERVICE_PORT}
+      - PRODUCT_SERVICE_URL=http://product-service:${PRODUCT_SERVICE_PORT}
+    depends_on:
+      quickkart-db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      user-service:
+        condition: service_started
+      product-service:
+        condition: service_started
+
 volumes:
   maven-repo:
   quickkart-db-data:

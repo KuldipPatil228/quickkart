@@ -25,7 +25,22 @@ spring:
 
 quickkart:
   cache:
-    enabled: ${USER_CACHE_ENABLED:false}
+    enabled: ${USER_CACHE_ENABLED:true}
+    caches:
+      - name: user
+        ttl: ${USER_CACHE_TTL:10m}
+      - name: users
+        ttl: ${USERS_LIST_CACHE_TTL:5m}
+  user-cache:
+    item-cache: user
+    list-cache: users
+    list-key: all
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /v3/api-docs
 
 server:
   port: ${USER_SERVICE_PORT}

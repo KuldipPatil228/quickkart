@@ -1,0 +1,57 @@
+spring:
+  profiles:
+    active: ${SPRING_PROFILES_ACTIVE:dev}
+  config:
+    import:
+      - optional:file:.env[.properties]
+      - optional:file:../.env[.properties]
+      - classpath:application-common.yaml
+---
+spring:
+  application:
+    name: OrderService
+  datasource:
+    url: jdbc:postgresql://${DB_HOST}:${DB_PORT}/${DB_NAME}?currentSchema=${ORDER_DB_SCHEMA:order_schema}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    properties:
+      hibernate:
+        default_schema: ${ORDER_DB_SCHEMA:order_schema}
+  flyway:
+    schemas: ${ORDER_DB_SCHEMA:order_schema}
+    default-schema: ${ORDER_DB_SCHEMA:order_schema}
+
+quickkart:
+  cache:
+    enabled: ${ORDER_CACHE_ENABLED:true}
+    caches:
+      - name: order
+        ttl: ${ORDER_CACHE_TTL:10m}
+      - name: orders
+        ttl: ${ORDERS_LIST_CACHE_TTL:5m}
+  order-cache:
+    item-cache: order
+    list-cache: orders
+    list-key: all
+  clients:
+    user-service-url: ${USER_SERVICE_URL:http://localhost:${USER_SERVICE_PORT:8002}}
+    product-service-url: ${PRODUCT_SERVICE_URL:http://localhost:${PRODUCT_SERVICE_PORT:8001}}
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      userService:
+        base-config: default
+      productService:
+        base-config: default
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /v3/api-docs
+
+server:
+  port: ${ORDER_SERVICE_PORT:8003}

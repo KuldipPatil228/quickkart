@@ -29,6 +29,22 @@ quickkart:
       - /v3/api-docs
       - /webjars
       - /actuator
+  http:
+    connect-timeout: ${HTTP_CONNECT_TIMEOUT:3s}
+    read-timeout: ${HTTP_READ_TIMEOUT:5s}
+
+resilience4j:
+  circuitbreaker:
+    configs:
+      default:
+        register-health-indicator: true
+        sliding-window-size: 10
+        minimum-number-of-calls: 5
+        permitted-number-of-calls-in-half-open-state: 3
+        wait-duration-in-open-state: 10s
+        failure-rate-threshold: 50
+        ignore-exceptions:
+          - com.quickkart.common.exception.ApiException
 
 management:
   endpoints:

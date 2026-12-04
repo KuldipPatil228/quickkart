@@ -121,6 +121,59 @@ public class ProductServiceImpl implements ProductService {
         log.info("Deleted product from PostgreSQL and evicted cache id={}", id);
     }
 
+    @Override
+    @Transactional
+    public ProductResponse reserveStock(Long id, Integer quantity) {
+        validateId(id);
+        validateQuantity(quantity);
+
+        Product p = findProductByIdForUpdate(id);
+        int currentStock = p.getStock() != null ? p.getStock() : 0;
+        if (currentStock < quantity) {
+            throw new ApiException(
+                    HttpStatus.CONFLICT,
+                    HttpCode.STOCK_LOW,
+                    Message.PRODUCT_STOCK_LOW + currentStock);
+        }
+
+        p.setStock(currentStock - quantity);
+        ProductResponse response = saveAndRefreshStock(p);
+        log.info("Reserved stock productId={} quantity={} remainingStock={}", id, quantity, response.getStock());
+        return response;
+    }
+
+    @Override
+    @Transactional
+    public ProductResponse releaseStock(Long id, Integer quantity) {
+        validateId(id);
+        validateQuantity(quantity);
+
+        Product p = findProductByIdForUpdate(id);
+        int currentStock = p.getStock() != null ? p.getStock() : 0;
+        p.setStock(currentStock + quantity);
+        ProductResponse response = saveAndRefreshStock(p);
+        log.info("Released stock productId={} quantity={} updatedStock={}", id, quantity, response.getStock());
+        return response;
+    }
+
+    private ProductResponse saveAndRefreshStock(Product p) {
+        Product saved = repository.save(p);
+        logLowStockIfNeeded(saved);
+        ProductResponse response = toResponse(saved);
+        cacheService.put(cacheProperties.getItemCache(), saved.getId(), response);
+        cacheService.clear(cacheProperties.getListCache());
+        return response;
+    }
+
+    private void validateQuantity(Integer quantity) {
+        if (quantity == null || quantity <= 0) {
+            throw new ApiException(
+                    HttpStatus.BAD_REQUEST,
+                    HttpCode.INVALID_STOCK,
+                    "Stock quantity must be greater than 0. You provided: " + quantity);
+        }
+    }
+
     private void validateId(Long id) {
         if (id == null || id <= 0) {
             throw new ApiException(
@@ -215,6 +268,14 @@ public class ProductServiceImpl implements ProductService {
 
     private Product findProductById(Long id) {
         return repository.findById(id)
+                .orElseThrow(() -> new ApiException(
+                        HttpStatus.NOT_FOUND,
+                        HttpCode.PRODUCT_NOT_FOUND,
+                        Message.PRODUCT_NOT_FOUND + id));
+    }
+
+    private Product findProductByIdForUpdate(Long id) {
+        return repository.findByIdForUpdate(id)
                 .orElseThrow(() -> new ApiException(
                         HttpStatus.NOT_FOUND,
                         HttpCode.PRODUCT_NOT_FOUND,
